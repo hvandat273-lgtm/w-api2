@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import Any
 
@@ -6,8 +7,9 @@ from pydantic import BaseModel, Field
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = BASE_DIR / "config.json"
-DATA_DIR = BASE_DIR / "data"
-CHAT_UPLOAD_DIR = DATA_DIR / "chat_uploads"
+# On Vercel (read-only filesystem) use /tmp; locally use data/
+DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR / "data")))
+CHAT_UPLOAD_DIR = Path(os.environ.get("CHAT_UPLOAD_DIR", str(DATA_DIR / "chat_uploads")))
 PUBLIC_DIR = BASE_DIR / "public"
 
 
