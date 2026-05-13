@@ -16,11 +16,17 @@ from app.models import (
 )
 from app.services.chat.account_service import ChatAccountService
 from app.services.chat.file_service import ChatFileService
-from app.services.chat.upstream_adapter import UpstreamChatAdapter
+from app.services.chat.upstream_adapter import (
+    ChatGPTAuthError,
+    ChatGPTAPIError,
+    UpstreamChatAdapter,
+)
 
 
 router = APIRouter(prefix="/api/chat", tags=["Webchat"])
 logger = logging.getLogger(__name__)
+
+_MAX_ACCOUNT_ATTEMPTS = 2
 
 
 def account_service(request: Request) -> ChatAccountService:
@@ -60,7 +66,7 @@ async def complete_chat(
     attachment_records = files.get_attachment_records(attachment_ids)
 
     try:
-        account = accounts.select_account()
+        account = accounts.select_account(skip_ids=upstream.get_cooldown_ids())
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
@@ -105,7 +111,7 @@ async def stream_chat(
     attachment_records = files.get_attachment_records(attachment_ids)
 
     try:
-        account = accounts.select_account()
+        account = accounts.select_account(skip_ids=upstream.get_cooldown_ids())
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
@@ -114,29 +120,51 @@ async def stream_chat(
 
     async def events():
         collected: list[str] = []
-        try:
-            async for delta in upstream.stream_complete(
-                account=account,
-                messages=payload.messages,
-                model=model,
-                attachments=attachment_records,
-            ):
-                collected.append(delta)
-                yield _sse("delta", {"delta": delta})
-            yield _sse(
-                "done",
-                {
-                    "conversation_id": conversation_id,
-                    "model": model,
-                    "message": {
-                        "role": "assistant",
-                        "content": "".join(collected),
+        tried_ids: set[str] = {account.id}
+        current_account = account
+
+        for _attempt in range(_MAX_ACCOUNT_ATTEMPTS):
+            try:
+                async for delta in upstream.stream_complete(
+                    account=current_account,
+                    messages=payload.messages,
+                    model=model,
+                    attachments=attachment_records,
+                ):
+                    collected.append(delta)
+                    yield _sse("delta", {"delta": delta})
+                yield _sse(
+                    "done",
+                    {
+                        "conversation_id": conversation_id,
+                        "model": model,
+                        "message": {
+                            "role": "assistant",
+                            "content": "".join(collected),
+                        },
                     },
-                },
-            )
-        except Exception:
-            logger.exception("Upstream chat stream failed.")
-            yield _sse("error", {"message": "Upstream chat service failed."})
+                )
+                return
+            except (ChatGPTAuthError, ChatGPTAPIError) as exc:
+                logger.warning(
+                    "Account %s stream failed (%s): %s",
+                    current_account.id, type(exc).__name__, exc,
+                )
+                if collected:
+                    break
+                try:
+                    next_account = accounts.select_account()
+                    if next_account.id in tried_ids:
+                        break
+                    tried_ids.add(next_account.id)
+                    current_account = next_account
+                except RuntimeError:
+                    break
+            except Exception:
+                logger.exception("Upstream chat stream failed.")
+                break
+
+        yield _sse("error", {"message": "Upstream chat service failed."})
 
     return StreamingResponse(
         events(),

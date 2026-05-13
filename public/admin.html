@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Admin - Gemini Web Chat</title>
+  <title>Admin - ChatGPT Web Wrapper</title>
   <link rel="stylesheet" href="/css/themes.css" />
   <link rel="stylesheet" href="/css/admin.css" />
 </head>
@@ -11,7 +11,7 @@
   <header class="admin-topbar">
     <div>
       <h1>Admin</h1>
-      <p>Quản lý App keys và Gemini cookie accounts trong config.json</p>
+      <p>Quản lý App keys và ChatGPT accounts trong config.json</p>
     </div>
     <div class="topbar-actions">
       <span id="identity-label" class="identity-label">Chưa đăng nhập</span>
@@ -31,15 +31,15 @@
 
     <section id="admin-panel" class="hidden">
       <nav class="tabs">
-        <button class="tab-btn active" data-tab="accounts">Cookie Accounts</button>
+        <button class="tab-btn active" data-tab="accounts">ChatGPT Accounts</button>
         <button class="tab-btn" data-tab="keys">App Keys</button>
       </nav>
 
       <section id="accounts-tab" class="tab-panel">
         <div class="section-header">
           <div>
-            <h2>Gemini Cookie Accounts</h2>
-            <p>Cookie đã lưu chỉ hiển thị dạng rút gọn.</p>
+            <h2>ChatGPT Accounts</h2>
+            <p>Token đã lưu chỉ hiển thị dạng rút gọn.</p>
           </div>
           <button id="add-account-btn" class="btn-primary" type="button">Thêm account</button>
         </div>
@@ -51,8 +51,8 @@
                 <th>Tên</th>
                 <th>Bật</th>
                 <th>Proxy</th>
-                <th>1PSID</th>
-                <th>1PSIDTS</th>
+                <th>Access Token</th>
+                <th>Session Token</th>
                 <th>Trạng thái</th>
                 <th></th>
               </tr>
@@ -98,8 +98,8 @@
         <label>ID <input id="account-id" autocomplete="off" placeholder="account-1" /></label>
         <label>Tên <input id="account-name" required autocomplete="off" placeholder="Default Chat Account" /></label>
         <label class="check-row"><input id="account-enabled" type="checkbox" /> Bật account</label>
-        <label>__Secure-1PSID <input id="account-psid" type="password" autocomplete="off" /></label>
-        <label>__Secure-1PSIDTS <input id="account-psidts" type="password" autocomplete="off" /></label>
+        <label>Session Token <small>(__Secure-next-auth.session-token)</small><input id="account-session-token" type="password" autocomplete="off" /></label>
+        <label>Access Token <small>(tự động lấy nếu có Session Token)</small><input id="account-access-token" type="password" autocomplete="off" /></label>
         <label>Proxy <input id="account-proxy" autocomplete="off" placeholder="http://user:pass@host:port" /></label>
       </div>
       <div class="modal-footer">

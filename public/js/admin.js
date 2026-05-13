@@ -93,12 +93,13 @@ const AdminApp = (() => {
         <td>${esc(account.name)}</td>
         <td>${account.enabled ? 'Có' : 'Không'}</td>
         <td class="mono">${account.proxy ? esc(account.proxy) : '-'}</td>
-        <td class="mono">${esc(account.secure_1psid_masked || '')}</td>
-        <td class="mono">${esc(account.secure_1psidts_masked || '')}</td>
+        <td class="mono">${esc(account.access_token_masked || '')}</td>
+        <td class="mono">${esc(account.session_token_masked || '')}</td>
         <td><span class="status-pill ${statusClass}" title="${esc(lastCheck)}">${statusText}</span></td>
         <td>
           <div class="row-actions">
             <button class="btn-secondary" data-account-action="check" data-id="${escAttr(account.id)}">Check</button>
+            <button class="btn-secondary" data-account-action="refresh" data-id="${escAttr(account.id)}">Refresh Token</button>
             <button class="btn-secondary" data-account-action="edit" data-id="${escAttr(account.id)}">Sửa</button>
             <button class="btn-danger" data-account-action="delete" data-id="${escAttr(account.id)}">Xóa</button>
           </div>
@@ -143,8 +144,8 @@ const AdminApp = (() => {
     document.getElementById('account-name').value = account?.name || '';
     document.getElementById('account-enabled').checked = account ? account.enabled : true;
     document.getElementById('account-proxy').value = account?.proxy || '';
-    document.getElementById('account-psid').placeholder = account ? 'Để trống nếu không đổi' : '__Secure-1PSID';
-    document.getElementById('account-psidts').placeholder = account ? 'Để trống nếu không đổi' : '__Secure-1PSIDTS';
+    document.getElementById('account-session-token').placeholder = account ? 'Để trống nếu không đổi' : '__Secure-next-auth.session-token';
+    document.getElementById('account-access-token').placeholder = account ? 'Để trống nếu không đổi' : 'Tự động lấy từ session token';
     document.getElementById('account-modal').classList.remove('hidden');
   }
 
@@ -156,15 +157,15 @@ const AdminApp = (() => {
       enabled: document.getElementById('account-enabled').checked,
       proxy: document.getElementById('account-proxy').value.trim()
     };
-    const psid = document.getElementById('account-psid').value.trim();
-    const psidts = document.getElementById('account-psidts').value.trim();
-    if (psid) payload.secure_1psid = psid;
-    if (psidts) payload.secure_1psidts = psidts;
+    const sessionToken = document.getElementById('account-session-token').value.trim();
+    const accessToken = document.getElementById('account-access-token').value.trim();
+    if (sessionToken) payload.session_token = sessionToken;
+    if (accessToken) payload.access_token = accessToken;
 
     if (!editId) {
       payload.id = document.getElementById('account-id').value.trim() || null;
-      if (!payload.secure_1psid || !payload.secure_1psidts) {
-        showToast('Cookie 1PSID và 1PSIDTS là bắt buộc khi thêm account.', 'error');
+      if (!sessionToken && !accessToken) {
+        showToast('Cần nhập Session Token hoặc Access Token khi thêm account.', 'error');
         return;
       }
     }
@@ -212,6 +213,21 @@ const AdminApp = (() => {
       } finally {
         button.disabled = false;
         button.textContent = 'Check';
+      }
+      return;
+    }
+    if (button.dataset.accountAction === 'refresh') {
+      button.disabled = true;
+      button.textContent = 'Đang refresh...';
+      try {
+        await API.refreshToken(id);
+        await loadAccounts();
+        showToast('Access token đã được làm mới thành công.', 'success');
+      } catch (err) {
+        showToast(err.message, 'error', 5000);
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Refresh Token';
       }
     }
   }

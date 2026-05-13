@@ -186,6 +186,10 @@ const API = (() => {
     return request(`/api/admin/accounts/${encodeURIComponent(id)}/check`, { method: 'POST' });
   }
 
+  async function refreshToken(id) {
+    return request(`/api/admin/accounts/${encodeURIComponent(id)}/refresh-token`, { method: 'POST' });
+  }
+
   async function listAuthKeys() {
     return request('/api/admin/auth-keys', { method: 'GET' });
   }
@@ -212,7 +216,7 @@ const API = (() => {
 
   return {
     chat, uploadFile, me,
-    listAccounts, createAccount, updateAccount, deleteAccount, checkAccount,
+    listAccounts, createAccount, updateAccount, deleteAccount, checkAccount, refreshToken,
     listAuthKeys, createAuthKey, updateAuthKey, deleteAuthKey
   };
 })();

@@ -74,8 +74,8 @@ class AdminAccountPublic(BaseModel):
     id: str
     name: str
     enabled: bool
-    secure_1psid_masked: str
-    secure_1psidts_masked: str
+    access_token_masked: str
+    session_token_masked: str
     proxy: str
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -84,8 +84,8 @@ class AdminAccountCreate(BaseModel):
     id: str | None = None
     name: str = Field(..., min_length=1)
     enabled: bool = True
-    secure_1psid: str = Field(..., min_length=1)
-    secure_1psidts: str = Field(..., min_length=1)
+    access_token: str = ""
+    session_token: str = ""
     proxy: str = ""
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -93,8 +93,8 @@ class AdminAccountCreate(BaseModel):
 class AdminAccountUpdate(BaseModel):
     name: str | None = None
     enabled: bool | None = None
-    secure_1psid: str | None = None
-    secure_1psidts: str | None = None
+    access_token: str | None = None
+    session_token: str | None = None
     proxy: str | None = None
     metadata: dict[str, Any] | None = None
 

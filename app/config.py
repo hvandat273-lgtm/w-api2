@@ -25,8 +25,8 @@ class ChatAccountConfig(BaseModel):
     id: str
     name: str
     enabled: bool = True
-    secure_1psid: str = ""
-    secure_1psidts: str = ""
+    access_token: str = ""
+    session_token: str = ""
     proxy: str = ""
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -38,7 +38,8 @@ class UploadConfig(BaseModel):
 
 class ChatConfig(BaseModel):
     enabled: bool = True
-    default_model: str = "auto"
+    default_model: str = "gpt-4o-mini"
+    rotation_mode: str = "round_robin"
     accounts: list[ChatAccountConfig] = Field(default_factory=list)
     upload: UploadConfig = Field(default_factory=UploadConfig)
 

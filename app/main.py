@@ -1,3 +1,6 @@
+import asyncio
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -12,10 +15,21 @@ from app.services.chat.upstream_adapter import UpstreamChatAdapter
 from app.services.config_store import ConfigStore
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    adapter: UpstreamChatAdapter = app.state.upstream_chat_adapter
+    health_task = asyncio.create_task(adapter.health_check_loop())
+    yield
+    health_task.cancel()
+    await asyncio.gather(health_task, return_exceptions=True)
+    await adapter.close_all()
+
+
 app = FastAPI(
     title="Backend-managed Cookie Webchat",
     description="Static webchat with backend-only Gemini cookies.",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 app.state.chat_account_service = ChatAccountService()

@@ -1,3 +1,4 @@
+import json as _json
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -27,6 +28,33 @@ from app.services.config_store import (
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
 
+def _parse_session_json(value: str) -> dict[str, str]:
+    """If value is the full JSON blob from /api/auth/session, extract access_token and session_token."""
+    stripped = value.strip()
+    if not stripped.startswith("{"):
+        return {}
+    try:
+        data = _json.loads(stripped)
+        result: dict[str, str] = {}
+        if at := data.get("accessToken", ""):
+            result["access_token"] = str(at)
+        if st := data.get("sessionToken", ""):
+            result["session_token"] = str(st)
+        return result
+    except Exception:
+        return {}
+
+
+def _normalize_tokens(access_token: str, session_token: str) -> tuple[str, str]:
+    """If either field contains a JSON blob, extract the real tokens from it."""
+    raw = access_token or session_token
+    if raw.strip().startswith("{"):
+        parsed = _parse_session_json(raw)
+        if parsed:
+            return parsed.get("access_token", ""), parsed.get("session_token", "")
+    return access_token, session_token
+
+
 def config_store(request: Request) -> ConfigStore:
     return request.app.state.config_store
 
@@ -48,8 +76,8 @@ def public_account(account: ChatAccountConfig) -> AdminAccountPublic:
         id=account.id,
         name=account.name,
         enabled=account.enabled,
-        secure_1psid_masked=mask_secret(account.secure_1psid),
-        secure_1psidts_masked=mask_secret(account.secure_1psidts),
+        access_token_masked=mask_secret(account.access_token),
+        session_token_masked=mask_secret(account.session_token),
         proxy=account.proxy,
         metadata=account.metadata,
     )
@@ -141,10 +169,36 @@ async def create_account(
     payload: AdminAccountCreate,
     identity: Identity = Depends(require_admin),
     store: ConfigStore = Depends(config_store),
+    upstream: UpstreamChatAdapter = Depends(upstream_adapter),
 ) -> AdminAccountPublic:
     account_id = (payload.id or f"account-{uuid4().hex[:8]}").strip()
     if not account_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Account id is required.")
+
+    access_token, session_token = _normalize_tokens(
+        payload.access_token.strip(), payload.session_token.strip()
+    )
+
+    if not access_token and not session_token:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cần cung cấp ít nhất Access Token hoặc Session Token.",
+        )
+
+    if not access_token and session_token:
+        tmp_account = ChatAccountConfig(
+            id=account_id,
+            name=payload.name.strip(),
+            session_token=session_token,
+            proxy=payload.proxy.strip(),
+        )
+        try:
+            access_token = await upstream.fetch_access_token(tmp_account)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Không thể lấy access token từ session token: {exc}",
+            ) from exc
 
     def mutate(config):
         if find_account(config, account_id):
@@ -154,8 +208,8 @@ async def create_account(
                 id=account_id,
                 name=payload.name.strip(),
                 enabled=payload.enabled,
-                secure_1psid=payload.secure_1psid.strip(),
-                secure_1psidts=payload.secure_1psidts.strip(),
+                access_token=access_token,
+                session_token=session_token,
                 proxy=payload.proxy.strip(),
                 metadata=payload.metadata,
             )
@@ -172,7 +226,13 @@ async def update_account(
     payload: AdminAccountUpdate,
     identity: Identity = Depends(require_admin),
     store: ConfigStore = Depends(config_store),
+    upstream: UpstreamChatAdapter = Depends(upstream_adapter),
 ) -> AdminAccountPublic:
+    raw_at = payload.access_token.strip() if payload.access_token is not None else None
+    raw_st = payload.session_token.strip() if payload.session_token is not None else None
+    if raw_at is not None or raw_st is not None:
+        raw_at, raw_st = _normalize_tokens(raw_at or "", raw_st or "")
+
     def mutate(config):
         account = find_account(config, account_id)
         if not account:
@@ -181,16 +241,17 @@ async def update_account(
             account.name = payload.name.strip()
         if payload.enabled is not None:
             account.enabled = payload.enabled
-        if payload.secure_1psid is not None and payload.secure_1psid.strip():
-            account.secure_1psid = payload.secure_1psid.strip()
-        if payload.secure_1psidts is not None and payload.secure_1psidts.strip():
-            account.secure_1psidts = payload.secure_1psidts.strip()
+        if raw_at:
+            account.access_token = raw_at
+        if raw_st is not None:
+            account.session_token = raw_st
         if payload.proxy is not None:
             account.proxy = payload.proxy.strip()
         if payload.metadata is not None:
             account.metadata = payload.metadata
 
     config = store.update(mutate)
+    await upstream.invalidate(account_id)
     updated = find_account(config, account_id)
     return public_account(updated)
 
@@ -200,6 +261,7 @@ async def delete_account(
     account_id: str,
     identity: Identity = Depends(require_admin),
     store: ConfigStore = Depends(config_store),
+    upstream: UpstreamChatAdapter = Depends(upstream_adapter),
 ) -> None:
     def mutate(config):
         account = find_account(config, account_id)
@@ -208,6 +270,7 @@ async def delete_account(
         config.chat.accounts = [item for item in config.chat.accounts if item.id != account_id]
 
     store.update(mutate)
+    await upstream.invalidate(account_id)
 
 
 @router.post("/accounts/{account_id}/check", response_model=AdminCookieCheckResponse)
@@ -249,3 +312,39 @@ async def check_account(
         checked_at=checked_at,
         message=message,
     )
+
+
+@router.post("/accounts/{account_id}/refresh-token", response_model=AdminAccountPublic)
+async def refresh_account_token(
+    account_id: str,
+    identity: Identity = Depends(require_admin),
+    store: ConfigStore = Depends(config_store),
+    upstream: UpstreamChatAdapter = Depends(upstream_adapter),
+) -> AdminAccountPublic:
+    config = store.read()
+    account = find_account(config, account_id)
+    if not account:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+    if not account.session_token:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Account này chưa có session token. Hãy cập nhật session token trước.",
+        )
+
+    try:
+        new_token = await upstream.fetch_access_token(account)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Không thể lấy access token: {exc}",
+        ) from exc
+
+    def mutate(next_config):
+        a = find_account(next_config, account_id)
+        if a:
+            a.access_token = new_token
+
+    config = store.update(mutate)
+    await upstream.invalidate(account_id)
+    updated = find_account(config, account_id)
+    return public_account(updated)

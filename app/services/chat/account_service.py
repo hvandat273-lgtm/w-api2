@@ -1,3 +1,5 @@
+import random as _random
+
 from app.config import ChatAccountConfig, load_config, mask_secret
 
 
@@ -5,21 +7,27 @@ class ChatAccountService:
     def __init__(self) -> None:
         self._next_index = 0
 
-    def select_account(self) -> ChatAccountConfig:
+    def select_account(self, skip_ids: frozenset[str] = frozenset()) -> ChatAccountConfig:
         config = load_config()
         if not config.chat.enabled:
             raise RuntimeError("Chat is disabled.")
 
-        enabled_accounts = [
-            account
-            for account in config.chat.accounts
-            if account.enabled and account.secure_1psid
+        all_enabled = [
+            a for a in config.chat.accounts
+            if a.enabled and a.access_token
         ]
-        if not enabled_accounts:
+        if not all_enabled:
             raise RuntimeError("No enabled backend chat account is configured.")
 
-        account = enabled_accounts[self._next_index % len(enabled_accounts)]
-        self._next_index = (self._next_index + 1) % len(enabled_accounts)
+        candidates = [a for a in all_enabled if a.id not in skip_ids]
+        if not candidates:
+            candidates = all_enabled
+
+        if config.chat.rotation_mode == "random":
+            return _random.choice(candidates)
+
+        account = candidates[self._next_index % len(candidates)]
+        self._next_index = (self._next_index + 1) % len(candidates)
         return account
 
     @staticmethod
@@ -28,7 +36,7 @@ class ChatAccountService:
             "id": account.id,
             "name": account.name,
             "enabled": account.enabled,
-            "secure_1psid": mask_secret(account.secure_1psid),
-            "secure_1psidts": mask_secret(account.secure_1psidts),
+            "access_token": mask_secret(account.access_token),
+            "session_token": mask_secret(account.session_token),
             "has_proxy": bool(account.proxy),
         }
